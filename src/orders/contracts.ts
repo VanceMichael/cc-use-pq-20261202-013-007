@@ -23,6 +23,16 @@ export interface Offer extends Request {
     reason?: string;
 }
 
+/** 订单内每个已确认生效价格时段（原订单为第一段，续时逐段追加）。 */
+export interface PriceSegment extends Window {
+    key: string;
+    extensionId: string | null;
+    tariffId: string;
+    unitRate: number;
+    ceiling: number;
+    commitmentId: string;
+}
+
 export interface Order extends Window {
     id: string;
     tenant: string;
@@ -38,6 +48,24 @@ export interface Order extends Window {
     outcome?: 'finished' | 'cancelled' | 'no_show' | 'fault';
     incidentId?: string;
     invoice?: Invoice;
+    /** 从最早确认到历次续时的生效价格时段，按时间相邻且不重叠。 */
+    segments?: PriceSegment[];
+}
+
+export interface InvoiceSegment {
+    key: string;
+    extensionId: string | null;
+    tariffId: string;
+    unitRate: number;
+    start: Minute;
+    end: Minute;
+    usage: number;
+    fee: number;
+    metered: number;
+    total: number;
+    ceiling: number;
+    voucher: number;
+    wallet: number;
 }
 
 export interface Invoice {
@@ -50,6 +78,7 @@ export interface Invoice {
     total: number;
     voucher: number;
     wallet: number;
+    segments: InvoiceSegment[];
 }
 
 export function quoteById(quotes: Record<string, Offer>, id: string) {
@@ -58,6 +87,19 @@ export function quoteById(quotes: Record<string, Offer>, id: string) {
 
 export function orderById(orders: Record<string, Order>, id: string) {
     return lookup(orders, id, '订单');
+}
+
+export function priceSegments(order: Order): PriceSegment[] {
+    return order.segments ?? [{
+        key: order.id,
+        extensionId: null,
+        tariffId: order.price.tariffId,
+        unitRate: order.price.unitRate,
+        start: order.start,
+        end: order.end,
+        ceiling: order.price.ceiling,
+        commitmentId: order.id,
+    }];
 }
 
 export function recordQuote(quotes: Record<string, Offer>, request: Request, price: Price,
@@ -107,6 +149,16 @@ export function sign(orders: Record<string, Order>, offer: Offer, now: Minute): 
         confirmedAt: now,
         price: offer.price,
         status: 'reserved',
+        segments: [{
+            key: offer.id,
+            extensionId: null,
+            tariffId: offer.price.tariffId,
+            unitRate: offer.price.unitRate,
+            start: offer.start,
+            end: offer.end,
+            ceiling: offer.price.ceiling,
+            commitmentId: offer.id,
+        }],
     };
     orders[order.id] = order;
     offer.phase = 'confirmed';

@@ -123,6 +123,16 @@ export function tariff(data: ObjectInput, poolId: string) {
     };
 }
 
+export function extensionRequest(data: ObjectInput) {
+    return {
+        id: identifier(data.id, '续时申请'),
+        minutes: count(data.minutes, '续时分钟数', 1, 7 * 1440),
+        timeout: count(data.timeout, '短时占位分钟数', 1, 90),
+        maximum: count(data.maximum, '续时费用上限', 1, 1_000_000_000_000),
+        voucherId: optionalId(data.voucherId, '算力券'),
+    };
+}
+
 export function list<T>(value: unknown, label: string, maximum: number, read: (item: ObjectInput) => T): T[] {
     if (!Array.isArray(value) || !value.length || value.length > maximum) {
         invalid('list', `${label}需要 1 至 ${maximum} 项`);

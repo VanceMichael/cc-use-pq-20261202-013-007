@@ -7,6 +7,8 @@ import { ingest } from '../metering/deliveries.js';
 import * as usage from '../metering/usage.js';
 import * as contract from '../orders/contracts.js';
 import * as workflow from '../orders/workflow.js';
+import * as extensionFlow from '../orders/extension-workflow.js';
+import * as extensions from '../orders/extensions.js';
 import * as input from './input.js';
 
 export interface Input {
@@ -218,7 +220,44 @@ export const mutations: Route[] = [
             } else {
                 allow(context.actor, 'dispatcher');
             }
-            return workflow.terminate(context.state, item, context.now);
+            return workflow.terminate(context.state, item, context.now).order;
+        },
+    },
+    {
+        path: /^\/orders\/([^/]+)\/extensions$/,
+        action: 'request_extension',
+        execute: context => {
+            const item = order(context);
+            owns(context.actor, 'tenant', item.tenant);
+            return extensionFlow.requestExtension(context.state, item,
+                input.extensionRequest(context.data), context.now);
+        },
+    },
+    {
+        path: /^\/orders\/([^/]+)\/extensions\/([^/]+)\/confirm$/,
+        action: 'confirm_extension',
+        execute: context => {
+            const item = order(context);
+            owns(context.actor, 'tenant', item.tenant);
+            const record = extensions.extensionById(context.state.extensions, context.ids[1]);
+            if (record.orderId !== item.id || record.tenant !== context.actor.id) {
+                denied();
+            }
+            return extensionFlow.confirmExtension(context.state, item, record, context.now);
+        },
+    },
+    {
+        path: /^\/orders\/([^/]+)\/extensions\/([^/]+)\/reject$/,
+        action: 'reject_extension',
+        execute: context => {
+            const item = order(context);
+            owns(context.actor, 'tenant', item.tenant);
+            const record = extensions.extensionById(context.state.extensions, context.ids[1]);
+            if (record.orderId !== item.id || record.tenant !== context.actor.id) {
+                denied();
+            }
+            return extensionFlow.rejectExtension(context.state, item, record,
+                input.explanation(context.data.reason, '拒绝理由'), context.now);
         },
     },
     {
@@ -262,7 +301,10 @@ export const mutations: Route[] = [
         action: 'expire_quotes',
         execute: ({ state, actor, now }) => {
             allow(actor, 'dispatcher');
-            return { expired: workflow.expirySweep(state, now) };
+            return {
+                expired: workflow.expirySweep(state, now),
+                extensions: extensionFlow.sweepExtensions(state, now),
+            };
         },
     },
 ];

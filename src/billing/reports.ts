@@ -1,5 +1,6 @@
 import { validWindow, type Window } from '../core.js';
 import type { Invoice, Order } from '../orders/contracts.js';
+import { priceSegments } from '../orders/contracts.js';
 import type { State } from '../store.js';
 
 interface Rollup {
@@ -27,17 +28,32 @@ function collect(totals: Rollup, invoice: Invoice): void {
 }
 
 function matchesLedger(state: State, order: Order, invoice: Invoice) {
-    const commitment = state.ledger.commitments[order.id];
-    if (!commitment || order.status !== 'settled') {
+    const segments = priceSegments(order);
+    if (order.status !== 'settled' || state.ledger.receipts[invoice.receipt + ':' + order.id] !== order.id) {
         return false;
     }
-    return state.ledger.receipts[invoice.receipt] === order.id
-        && commitment.receipt === invoice.receipt
-        && commitment.state === 'closed'
-        && commitment.voucherPaid === invoice.voucher
-        && commitment.walletPaid === invoice.wallet
+    // 每个生效时段（原订单与历次续时）都要有一笔已关闭的独立承诺并与发票分段对齐。
+    for (const segment of segments) {
+        const commitment = state.ledger.commitments[segment.commitmentId];
+        const line = invoice.segments?.find(item => item.key === segment.key);
+        if (!commitment || commitment.state !== 'closed' || !line) {
+            return false;
+        }
+        if (commitment.receipt !== invoice.receipt + ':' + segment.key
+            || commitment.voucherPaid !== line.voucher
+            || commitment.walletPaid !== line.wallet
+            || line.wallet + line.voucher !== line.total
+            || line.fee + line.metered !== line.total
+            || line.total > segment.ceiling) {
+            return false;
+        }
+    }
+    const totalVoucher = (invoice.segments ?? []).reduce((sum, line) => sum + line.voucher, 0);
+    const totalWallet = (invoice.segments ?? []).reduce((sum, line) => sum + line.wallet, 0);
+    return totalVoucher === invoice.voucher && totalWallet === invoice.wallet
         && invoice.wallet + invoice.voucher === invoice.total
-        && invoice.fee + invoice.metered === invoice.total;
+        && invoice.fee + invoice.metered === invoice.total
+        && (invoice.segments ?? []).length === segments.length;
 }
 
 export function reconciliation(state: State, window: Window, limit: number, after?: string, supplier?: string) {

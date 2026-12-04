@@ -27,6 +27,11 @@ test('乱序补齐后按实际资源分钟结算，未确认的尾账保留原�
     assert.deepEqual(billed.result.invoice, {
         receipt: 'bill', at: stamp('12:25'), usage: 13, fee: 10, rate: 2, metered: 26, total: 36,
         voucher: 30, wallet: 6,
+        segments: [{
+            key: 'order', extensionId: null, tariffId: 'price', unitRate: 2,
+            start: stamp('12:00'), end: stamp('13:00'), usage: 13, fee: 10, metered: 26,
+            total: 36, ceiling: 130, voucher: 30, wallet: 6,
+        }],
     });
     const account = await h.get('/wallets/studio', tenant);
     assert.equal(account.wallet.available, 794);

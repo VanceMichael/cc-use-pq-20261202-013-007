@@ -1,7 +1,9 @@
 import { absent, allow, owns, type Actor, type Minute } from '../core.js';
 import { getAllocation, getPool } from '../inventory/pools.js';
-import { quoteById, orderById, viewOffer, type Order } from './contracts.js';
+import { quoteById, orderById, viewOffer, priceSegments, type Order } from './contracts.js';
+import { extensionById, orderExtensions } from './extensions.js';
 import { summary } from '../metering/usage.js';
+import { usageBySegment } from '../metering/splitting.js';
 import type { State } from '../store.js';
 
 function access(actor: Actor, tenant: string, supplier: string): void {
@@ -20,12 +22,60 @@ export function quoteView(state: State, id: string, actor: Actor, now: Minute) {
     return viewOffer(offer, now);
 }
 
+export function extensionView(state: State, orderId: string, extensionId: string, actor: Actor, now: Minute) {
+    const order = orderById(state.orders, orderId);
+    access(actor, order.tenant, order.supplier);
+    const record = extensionById(state.extensions, extensionId);
+    if (record.orderId !== order.id) {
+        absent('extension_missing', '该订单下没有这笔续时申请');
+    }
+    const allocation = getAllocation(state.inventory, order.id + '#ext#' + record.id);
+    const lapsed = record.phase === 'offered' && record.expiresAt <= now;
+    const effectivePhase = lapsed ? 'expired' : record.phase;
+    const commitmentId = order.id + '#' + record.id;
+    return {
+        ...record,
+        effectivePhase,
+        allocation,
+        commitment: actor.role !== 'supplier' && record.phase === 'confirmed'
+            ? state.ledger.commitments[commitmentId] : undefined,
+    };
+}
+
 export function orderView(state: State, id: string, actor: Actor) {
     const order = orderById(state.orders, id);
     access(actor, order.tenant, order.supplier);
     const meter = state.meters[id];
+    const segments = priceSegments(order);
+    const segmentUsage = meter
+        ? usageBySegment(meter.readings, segments).map(item => ({
+            key: item.segment.key,
+            extensionId: item.segment.extensionId,
+            tariffId: item.segment.tariffId,
+            unitRate: item.segment.unitRate,
+            start: item.segment.start,
+            end: item.segment.end,
+            ceiling: item.segment.ceiling,
+            commitmentId: item.segment.commitmentId,
+            unitMinutes: item.unitMinutes,
+        }))
+        : segments.map(segment => ({ ...segment, unitMinutes: 0 }));
     return {
         ...order,
+        segments,
+        segmentUsage,
+        extensions: orderExtensions(state.extensions, id).map(record => ({
+            id: record.id,
+            start: record.start,
+            end: record.end,
+            phase: record.phase,
+            tariffId: record.price.tariffId,
+            unitRate: record.price.unitRate,
+            ceiling: record.price.ceiling,
+            expiresAt: record.expiresAt,
+            decidedAt: record.decidedAt,
+            reason: record.reason,
+        })),
         allocation: getAllocation(state.inventory, order.id),
         metering: meter && summary(meter, order.end),
         commitment: actor.role !== 'supplier' ? state.ledger.commitments[id] : undefined,
@@ -33,7 +83,7 @@ export function orderView(state: State, id: string, actor: Actor) {
 }
 
 export function invoiceView(state: State, receipt: string, actor: Actor) {
-    const id = state.ledger.receipts[receipt];
+    const id = state.ledger.receipts[receipt] ?? findOrderByReceipt(state, receipt);
     if (!id) {
         absent('receipt_missing', '没有查到结算回执');
     }
@@ -53,8 +103,13 @@ export function invoiceView(state: State, receipt: string, actor: Actor) {
         },
         meterReceipts: meter?.readings.map(r => r.receipt) ?? [],
         invoice: record.invoice,
+        segments: record.invoice?.segments ?? [],
         commitment: actor.role !== 'supplier' ? state.ledger.commitments[id] : undefined,
     };
+}
+
+function findOrderByReceipt(state: State, receipt: string): string | undefined {
+    return Object.values(state.orders).find(order => order.invoice?.receipt === receipt)?.id;
 }
 
 export function allOrders(state: State, actor: Actor, status?: Order['status'], after?: string, limit = 30) {

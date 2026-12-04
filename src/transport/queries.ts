@@ -9,7 +9,7 @@ import { reconciliation } from '../billing/reports.js';
 import { statement } from '../billing/ledger.js';
 import { alternatives } from '../orders/options.js';
 import { orderEvents } from '../orders/linkage.js';
-import { quoteById } from '../orders/contracts.js';
+import { quoteById, orderById } from '../orders/contracts.js';
 import * as readback from '../orders/readback.js';
 import * as input from './input.js';
 
@@ -100,6 +100,27 @@ export const queries: QueryRoute[] = [
     {
         path: /^\/orders\/([^/]+)$/,
         execute: ({ state, actor, ids }) => readback.orderView(state, ids[0], actor),
+    },
+    {
+        path: /^\/orders\/([^/]+)\/extensions\/([^/]+)$/,
+        execute: ({ state, actor, ids, now }) => readback.extensionView(state, ids[0], ids[1], actor, now),
+    },
+    {
+        path: /^\/orders\/([^/]+)\/segments$/,
+        execute: ({ state, actor, ids }) => {
+            allow(actor, 'finance', 'dispatcher');
+            const order = orderById(state.orders, ids[0]);
+            const segments = readback.orderView(state, order.id, actor).segments;
+            return {
+                orderId: order.id,
+                tenant: order.tenant,
+                supplier: order.supplier,
+                segments: segments.map((segment: { commitmentId: string }) => ({
+                    ...segment,
+                    commitment: state.ledger.commitments[segment.commitmentId],
+                })),
+            };
+        },
     },
     {
         path: /^\/quotes\/([^/]+)\/history$/,

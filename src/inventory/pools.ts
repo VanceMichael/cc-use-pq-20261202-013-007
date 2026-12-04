@@ -92,6 +92,25 @@ export function offer(inventory: Inventory, input: Omit<Allocation, 'state'>, no
     return allocation;
 }
 
+/**
+ * 续时占位衔接一笔已经开始或已预约的订单，其起点可以在当前时刻之后
+ * （原订单仍在执行），其余容量与失效规则与短时占位一致。
+ */
+export function offerExtension(inventory: Inventory, input: Omit<Allocation, 'state'>, now: Minute): Allocation {
+    unique(inventory.allocations, input.id, '租用承诺');
+    const pool = getPool(inventory, input.poolId);
+    validWindow(input, 7 * 1440);
+    if (input.end <= now || input.start < now || input.expiresAt <= now || input.expiresAt > input.start) {
+        invalid('hold_window', '续时占位须在新时段开始前过期，且须留出确认时间');
+    }
+    if (input.units > availability(inventory, pool, input, now)) {
+        conflict('capacity', '资源池在续时窗口的连续可用容量不足，该时段可能已被别家订走');
+    }
+    const allocation: Allocation = { ...input, state: 'hold' };
+    inventory.allocations[input.id] = allocation;
+    return allocation;
+}
+
 export function book(inventory: Inventory, id: string, now: Minute): Allocation {
     const item = getAllocation(inventory, id);
     const pool = getPool(inventory, item.poolId);
@@ -100,6 +119,21 @@ export function book(inventory: Inventory, id: string, now: Minute): Allocation 
         conflict('hold_inactive', '占位已经失效，须重新报价');
     }
     item.state = 'booked';
+    return item;
+}
+
+/** 正式占用后的后续步骤（如资金预留）失败时，把占用退回为短时占位，保持申请可重试。 */
+export function reopenHold(inventory: Inventory, id: string, now: Minute): Allocation {
+    const item = getAllocation(inventory, id);
+    if (item.state !== 'booked') {
+        conflict('hold_state', '只有已转正式的占用可以退回占位');
+    }
+    if (item.expiresAt <= now) {
+        conflict('hold_inactive', '占位已经届期，不能退回');
+    }
+    item.state = 'hold';
+    item.closedAt = undefined;
+    item.reason = undefined;
     return item;
 }
 

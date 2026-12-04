@@ -47,7 +47,7 @@ export const supplierMutations: Route[] = [
                     conflict('fault_conflicts_reading', '已报告的用量跨过故障时刻，先核对原有计量');
                 }
             }
-            return terminateForFault(state, order, incident, now);
+            return terminateForFault(state, order, incident, now).order;
         },
     },
 ];

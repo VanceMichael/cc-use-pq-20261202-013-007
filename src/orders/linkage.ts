@@ -1,6 +1,7 @@
 import { allow, owns, type Actor } from '../core.js';
 import type { State } from '../store.js';
 import { summary } from '../metering/usage.js';
+import { orderExtensions } from './extensions.js';
 
 export function orderEvents(state: State, actor: Actor, id: string) {
     const quote = state.quotes[id];
@@ -22,6 +23,28 @@ export function orderEvents(state: State, actor: Actor, id: string) {
     }
     if (order) {
         entries.push({ at: order.confirmedAt, event: 'accepted', ceiling: order.price.ceiling });
+        for (const extension of orderExtensions(state.extensions, id)) {
+            entries.push({
+                at: extension.createdAt,
+                event: 'extension_requested',
+                extension: extension.id,
+                start: extension.start,
+                end: extension.end,
+                tariff: extension.price.tariffId,
+                ceiling: extension.price.ceiling,
+            });
+            if (extension.phase === 'confirmed') {
+                entries.push({
+                    at: extension.decidedAt, event: 'extension_confirmed',
+                    extension: extension.id, end: extension.end, ceiling: extension.price.ceiling,
+                });
+            } else if (extension.phase === 'rejected' || extension.phase === 'expired') {
+                entries.push({
+                    at: extension.decidedAt, event: 'extension_' + extension.phase,
+                    extension: extension.id, reason: extension.reason,
+                });
+            }
+        }
         if (order.effectiveStart !== undefined) {
             entries.push({ at: order.effectiveStart, event: 'service_started' });
         }

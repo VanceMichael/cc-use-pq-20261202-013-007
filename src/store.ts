@@ -8,6 +8,7 @@ import type { Ledger } from './billing/ledger.js';
 import type { Incident } from './inventory/incidents.js';
 import type { Meter } from './metering/usage.js';
 import type { Offer, Order } from './orders/contracts.js';
+import type { ExtensionRequest } from './orders/extensions.js';
 
 export interface State {
     inventory: Inventory;
@@ -17,6 +18,7 @@ export interface State {
     meters: Record<string, Meter>;
     quotes: Record<string, Offer>;
     orders: Record<string, Order>;
+    extensions: Record<string, ExtensionRequest>;
 }
 
 interface Audit {
@@ -72,6 +74,7 @@ function empty(): Stored {
             meters: {},
             quotes: {},
             orders: {},
+            extensions: {},
         },
         writes: [],
     };
@@ -92,6 +95,20 @@ function readSnapshot(file: string): Stored {
     if (document.schema !== 1 || !document.state || !Array.isArray(document.writes)
         || document.writes.some((item, index) => item.revision !== index + 1)) {
         throw new Error('不能读取这个版本的办理快照');
+    }
+    // 兼容续时功能上线前的快照：补全新增集合，旧订单补初始价格时段。
+    document.state.extensions ??= {};
+    for (const order of Object.values(document.state.orders)) {
+        order.segments ??= [{
+            key: order.id,
+            extensionId: null,
+            tariffId: order.price.tariffId,
+            unitRate: order.price.unitRate,
+            start: order.start,
+            end: order.end,
+            ceiling: order.price.ceiling,
+            commitmentId: order.id,
+        }];
     }
     return document;
 }
